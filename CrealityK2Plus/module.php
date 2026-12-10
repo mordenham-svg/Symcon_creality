@@ -3,11 +3,14 @@
 declare(strict_types=1);
 
 /**
- * IP-Symcon Modul für den Creality K2 Plus.
+ * IP-Symcon Modul für den Creality K2 Plus – nur Auslesen.
  *
- * Kommuniziert über die lokale WebSocket-Schnittstelle des Druckers (ws://<IP>:9999),
- * die auch Creality Print verwendet. Als Parent wird automatisch ein
- * Symcon "WebSocket Client" angelegt und konfiguriert.
+ * Liest über die lokale WebSocket-Schnittstelle des Druckers (ws://<IP>:9999):
+ * Druckt er? Gibt es einen Fehler? Wie lange dauert der Druck noch?
+ *
+ * Das Modul verändert nichts am Drucker. Gesendet werden ausschließlich die
+ * Statusabfrage und die Antwort auf den Heartbeat, die der Drucker zum
+ * Halten der Verbindung erwartet.
  */
 class CrealityK2Plus extends IPSModule
 {
@@ -21,15 +24,11 @@ class CrealityK2Plus extends IPSModule
     private const STATE_ABORTED = 4;
     private const STATE_PAUSED = 5;
 
-    private const CONTROL_PAUSE = 0;
-    private const CONTROL_RESUME = 1;
-    private const CONTROL_STOP = 2;
-
-    /** Lüfter => G-Code-Index für M106 P<n> */
-    private const FANS = [
-        'ModelFan' => 0,
-        'CaseFan'  => 1,
-        'AuxFan'   => 2,
+    /** Variablen früherer Versionen, die entfernt werden */
+    private const OBSOLETE_IDENTS = [
+        'Control', 'Layer', 'TotalLayers', 'PrintTime',
+        'NozzleTemp', 'NozzleTarget', 'BedTemp', 'BedTarget', 'ChamberTemp', 'ChamberTarget',
+        'Light', 'Speed', 'ModelFan', 'CaseFan', 'AuxFan', 'Model', 'Firmware',
     ];
 
     public function Create()
@@ -54,6 +53,10 @@ class CrealityK2Plus extends IPSModule
         parent::ApplyChanges();
 
         $this->RegisterMessage(0, IPS_KERNELSTARTED);
+
+        foreach (self::OBSOLETE_IDENTS as $ident) {
+            $this->UnregisterVariable($ident);
+        }
 
         $this->CreateProfiles();
         $this->CreateVariables();
@@ -107,7 +110,6 @@ class CrealityK2Plus extends IPSModule
         foreach ($this->ExtractJsonObjects($buffer) as $message) {
             $this->ProcessMessage($message);
         }
-        // Unvollständige Reste nicht unbegrenzt wachsen lassen
         if (strlen($buffer) > 65536) {
             $buffer = '';
         }
@@ -115,118 +117,16 @@ class CrealityK2Plus extends IPSModule
         return '';
     }
 
-    public function RequestAction($Ident, $Value)
-    {
-        switch ($Ident) {
-            case 'Light':
-                $this->SetLight((bool) $Value);
-                break;
-            case 'NozzleTarget':
-                $this->SetNozzleTemperature((float) $Value);
-                break;
-            case 'BedTarget':
-                $this->SetBedTemperature((float) $Value);
-                break;
-            case 'ChamberTarget':
-                $this->SetChamberTemperature((float) $Value);
-                break;
-            case 'Speed':
-                $this->SetSpeed((int) $Value);
-                break;
-            case 'ModelFan':
-            case 'CaseFan':
-            case 'AuxFan':
-                $this->SetFan($Ident, (int) $Value);
-                break;
-            case 'Control':
-                switch ((int) $Value) {
-                    case self::CONTROL_PAUSE:
-                        $this->Pause();
-                        break;
-                    case self::CONTROL_RESUME:
-                        $this->Resume();
-                        break;
-                    case self::CONTROL_STOP:
-                        $this->Stop();
-                        break;
-                }
-                break;
-            default:
-                throw new Exception('Ungültiger Ident: ' . $Ident);
-        }
-    }
-
     // ---------------------------------------------------------------------
     // Öffentliche Funktionen (CK2_*)
     // ---------------------------------------------------------------------
 
+    /**
+     * Fordert den aktuellen Status beim Drucker an (reine Leseanfrage).
+     */
     public function RequestStatus(): bool
     {
-        return $this->SendCommand('get', ['reqPrinterPara' => 1]);
-    }
-
-    public function Pause(): bool
-    {
-        return $this->SendCommand('set', ['pause' => 1]);
-    }
-
-    public function Resume(): bool
-    {
-        return $this->SendCommand('set', ['pause' => 0]);
-    }
-
-    public function Stop(): bool
-    {
-        return $this->SendCommand('set', ['stop' => 1]);
-    }
-
-    public function SetLight(bool $On): bool
-    {
-        $ok = $this->SendCommand('set', ['lightSw' => $On ? 1 : 0]);
-        if ($ok) {
-            $this->SetValue('Light', $On);
-        }
-        return $ok;
-    }
-
-    public function SetNozzleTemperature(float $Temperature): bool
-    {
-        return $this->SendCommand('set', ['nozzleTempControl' => (int) round($Temperature)]);
-    }
-
-    public function SetBedTemperature(float $Temperature): bool
-    {
-        return $this->SendCommand('set', ['bedTempControl' => ['num' => 0, 'val' => (int) round($Temperature)]]);
-    }
-
-    public function SetChamberTemperature(float $Temperature): bool
-    {
-        return $this->SendGCode(sprintf('M141 S%d', (int) round($Temperature)));
-    }
-
-    public function SetSpeed(int $Percent): bool
-    {
-        $Percent = max(10, min(300, $Percent));
-        return $this->SendGCode(sprintf('M220 S%d', $Percent));
-    }
-
-    /**
-     * @param string $Fan ModelFan, CaseFan oder AuxFan
-     */
-    public function SetFan(string $Fan, int $Percent): bool
-    {
-        if (!array_key_exists($Fan, self::FANS)) {
-            trigger_error('Unbekannter Lüfter: ' . $Fan, E_USER_WARNING);
-            return false;
-        }
-        $Percent = max(0, min(100, $Percent));
-        $pwm = (int) round($Percent * 255 / 100);
-        return $this->SendGCode(sprintf('M106 P%d S%d', self::FANS[$Fan], $pwm));
-    }
-
-    public function SendGCode(string $GCode): bool
-    {
-        return $this->SendCommand('set', ['gcodeCmd' => $GCode]);
+        return $this->SendRaw(json_encode(['method' => 'get', 'params' => ['reqPrinterPara' => 1]]));
     }
 
     /**
@@ -236,115 +136,71 @@ class CrealityK2Plus extends IPSModule
     {
         $timeout = max(60, 3 * $this->ReadPropertyInteger('UpdateInterval'));
         $online = (time() - $this->ReadAttributeInteger('LastMessage')) < $timeout;
-        if ($this->GetValue('Online') !== $online) {
-            $this->SetValue('Online', $online);
-        }
+        $this->UpdateValue('Online', $online);
     }
 
     // ---------------------------------------------------------------------
     // Verarbeitung
     // ---------------------------------------------------------------------
 
-    private function ProcessMessage($message): void
+    private function ProcessMessage(array $message): void
     {
-        if (!is_array($message)) {
-            return;
-        }
-
-        // Heartbeat des Druckers beantworten, sonst trennt er die Verbindung
+        // Heartbeat beantworten, sonst trennt der Drucker die Verbindung
         if (($message['ModeCode'] ?? '') === 'heart_beat') {
             $this->SendRaw('ok');
             return;
         }
 
         $this->WriteAttributeInteger('LastMessage', time());
-        if (!$this->GetValue('Online')) {
-            $this->SetValue('Online', true);
-        }
-
-        $floatMap = [
-            'nozzleTemp'       => 'NozzleTemp',
-            'targetNozzleTemp' => 'NozzleTarget',
-            'bedTemp0'         => 'BedTemp',
-            'targetBedTemp0'   => 'BedTarget',
-            'boxTemp'          => 'ChamberTemp',
-            'targetBoxTemp'    => 'ChamberTarget',
-        ];
-        foreach ($floatMap as $key => $ident) {
-            if (isset($message[$key]) && is_numeric($message[$key])) {
-                $this->UpdateValue($ident, round((float) $message[$key], 1));
-            }
-        }
-
-        $intMap = [
-            'printProgress'   => 'Progress',
-            'layer'           => 'Layer',
-            'TotalLayer'      => 'TotalLayers',
-            'modelFanPct'     => 'ModelFan',
-            'caseFanPct'      => 'CaseFan',
-            'auxiliaryFanPct' => 'AuxFan',
-            'curFeedratePct'  => 'Speed',
-        ];
-        foreach ($intMap as $key => $ident) {
-            if (isset($message[$key]) && is_numeric($message[$key])) {
-                $this->UpdateValue($ident, (int) $message[$key]);
-            }
-        }
+        $this->UpdateValue('Online', true);
 
         if (isset($message['state']) && is_numeric($message['state'])) {
-            $this->UpdateValue('State', (int) $message['state']);
-            if ((int) $message['state'] === self::STATE_FINISHED) {
-                $this->UpdateValue('Progress', 100);
-                $this->UpdateValue('RemainingTime', $this->FormatDuration(0));
+            $state = (int) $message['state'];
+            $this->UpdateValue('State', $state);
+            $this->UpdateValue('Printing', $state === self::STATE_PRINTING);
+            if ($state !== self::STATE_PRINTING && $state !== self::STATE_PAUSED) {
+                $this->UpdateValue('RemainingTime', 0);
+                $this->UpdateValue('EstimatedEnd', 0);
             }
-        }
-
-        if (isset($message['lightSw'])) {
-            $this->UpdateValue('Light', (int) $message['lightSw'] === 1);
-        }
-
-        if (isset($message['printFileName']) && is_string($message['printFileName'])) {
-            $this->UpdateValue('FileName', basename($message['printFileName']));
-        }
-
-        if (isset($message['printJobTime']) && is_numeric($message['printJobTime'])) {
-            $this->UpdateValue('PrintTime', $this->FormatDuration((int) $message['printJobTime']));
-        }
-
-        if (isset($message['printLeftTime']) && is_numeric($message['printLeftTime'])) {
-            $left = (int) $message['printLeftTime'];
-            $this->UpdateValue('RemainingTime', $this->FormatDuration($left));
-            if ($left > 0 && $this->GetValue('State') === self::STATE_PRINTING) {
-                $this->UpdateValue('EstimatedEnd', time() + $left);
+            if ($state === self::STATE_FINISHED) {
+                $this->UpdateValue('Progress', 100);
             }
         }
 
         if (isset($message['err']) && is_array($message['err'])) {
             $this->UpdateValue('ErrorCode', (int) ($message['err']['errcode'] ?? 0));
         }
+        $this->UpdateValue('Error', $this->GetValue('ErrorCode') !== 0 || $this->GetValue('State') === self::STATE_FAILED);
 
-        if (isset($message['model']) && is_string($message['model'])) {
-            $this->UpdateValue('Model', $message['model']);
+        if (isset($message['printProgress']) && is_numeric($message['printProgress'])) {
+            $this->UpdateValue('Progress', (int) $message['printProgress']);
         }
-        if (isset($message['modelVersion']) && is_string($message['modelVersion'])) {
-            $this->UpdateValue('Firmware', $message['modelVersion']);
+
+        if (isset($message['printFileName']) && is_string($message['printFileName'])) {
+            $this->UpdateValue('FileName', basename($message['printFileName']));
+        }
+
+        $active = in_array($this->GetValue('State'), [self::STATE_PRINTING, self::STATE_PAUSED], true);
+        if (isset($message['printLeftTime']) && is_numeric($message['printLeftTime']) && $active) {
+            $left = max(0, (int) $message['printLeftTime']);
+            $this->UpdateValue('RemainingTime', (int) ceil($left / 60));
+            $this->UpdateValue('EstimatedEnd', $left > 0 ? time() + $left : 0);
         }
     }
 
     /**
-     * Zerlegt den Puffer in vollständige JSON-Objekte. Der verbleibende Rest
-     * (unvollständiges Objekt) bleibt in $buffer.
+     * Zerlegt den Puffer in vollständige JSON-Objekte. Der unvollständige Rest bleibt in $buffer.
      */
     private function ExtractJsonObjects(string &$buffer): array
     {
         $result = [];
 
-        // Heartbeat kommt teilweise als reiner Text
-        $trimmed = trim($buffer);
-        if ($trimmed !== '' && $trimmed[0] !== '{') {
-            $start = strpos($buffer, '{');
-            $buffer = $start === false ? '' : substr($buffer, $start);
+        $start = strpos($buffer, '{');
+        if ($start === false) {
+            $buffer = '';
+            return $result;
         }
+        $buffer = substr($buffer, $start);
 
         $depth = 0;
         $inString = false;
@@ -389,11 +245,6 @@ class CrealityK2Plus extends IPSModule
         return $result;
     }
 
-    private function SendCommand(string $method, array $params): bool
-    {
-        return $this->SendRaw(json_encode(['method' => $method, 'params' => $params]));
-    }
-
     private function SendRaw(string $payload): bool
     {
         if (!$this->HasActiveParent()) {
@@ -415,22 +266,9 @@ class CrealityK2Plus extends IPSModule
 
     private function UpdateValue(string $ident, $value): void
     {
-        if (@$this->GetIDForIdent($ident) === false) {
-            return;
-        }
         if ($this->GetValue($ident) !== $value) {
             $this->SetValue($ident, $value);
         }
-    }
-
-    private function FormatDuration(int $seconds): string
-    {
-        if ($seconds <= 0) {
-            return '-';
-        }
-        $h = intdiv($seconds, 3600);
-        $m = intdiv($seconds % 3600, 60);
-        return $h > 0 ? sprintf('%d h %02d min', $h, $m) : sprintf('%d min', $m);
     }
 
     // ---------------------------------------------------------------------
@@ -440,51 +278,31 @@ class CrealityK2Plus extends IPSModule
     private function CreateVariables(): void
     {
         $this->RegisterVariableBoolean('Online', 'Online', 'CK2.Online', 1);
-        $this->RegisterVariableInteger('State', 'Status', 'CK2.State', 2);
-        $this->RegisterVariableInteger('Control', 'Steuerung', 'CK2.Control', 3);
-        $this->EnableAction('Control');
-        $this->RegisterVariableString('FileName', 'Datei', '', 4);
-        $this->RegisterVariableInteger('Progress', 'Fortschritt', 'CK2.Percent', 5);
-        $this->RegisterVariableInteger('Layer', 'Schicht', '', 6);
-        $this->RegisterVariableInteger('TotalLayers', 'Schichten gesamt', '', 7);
-        $this->RegisterVariableString('PrintTime', 'Druckdauer', '', 8);
-        $this->RegisterVariableString('RemainingTime', 'Restzeit', '', 9);
-        $this->RegisterVariableInteger('EstimatedEnd', 'Voraussichtliches Ende', '~UnixTimestamp', 10);
-
-        $this->RegisterVariableFloat('NozzleTemp', 'Düse', 'CK2.Temperature', 20);
-        $this->RegisterVariableFloat('NozzleTarget', 'Düse Soll', 'CK2.Temperature.Nozzle', 21);
-        $this->EnableAction('NozzleTarget');
-        $this->RegisterVariableFloat('BedTemp', 'Druckbett', 'CK2.Temperature', 22);
-        $this->RegisterVariableFloat('BedTarget', 'Druckbett Soll', 'CK2.Temperature.Bed', 23);
-        $this->EnableAction('BedTarget');
-        $this->RegisterVariableFloat('ChamberTemp', 'Bauraum', 'CK2.Temperature', 24);
-        $this->RegisterVariableFloat('ChamberTarget', 'Bauraum Soll', 'CK2.Temperature.Chamber', 25);
-        $this->EnableAction('ChamberTarget');
-
-        $this->RegisterVariableBoolean('Light', 'Licht', '~Switch', 30);
-        $this->EnableAction('Light');
-        $this->RegisterVariableInteger('Speed', 'Geschwindigkeit', 'CK2.Speed', 31);
-        $this->EnableAction('Speed');
-        $this->RegisterVariableInteger('ModelFan', 'Bauteillüfter', 'CK2.Percent', 32);
-        $this->EnableAction('ModelFan');
-        $this->RegisterVariableInteger('CaseFan', 'Gehäuselüfter', 'CK2.Percent', 33);
-        $this->EnableAction('CaseFan');
-        $this->RegisterVariableInteger('AuxFan', 'Seitenlüfter', 'CK2.Percent', 34);
-        $this->EnableAction('AuxFan');
-
-        $this->RegisterVariableInteger('ErrorCode', 'Fehlercode', '', 40);
-        $this->RegisterVariableString('Model', 'Modell', '', 41);
-        $this->RegisterVariableString('Firmware', 'Firmware', '', 42);
+        $this->RegisterVariableBoolean('Printing', 'Druckt', 'CK2.Printing', 2);
+        $this->RegisterVariableBoolean('Error', 'Fehler', 'CK2.Error', 3);
+        $this->RegisterVariableInteger('RemainingTime', 'Restzeit', 'CK2.Minutes', 4);
+        $this->RegisterVariableInteger('EstimatedEnd', 'Voraussichtliches Ende', '~UnixTimestamp', 5);
+        $this->RegisterVariableInteger('Progress', 'Fortschritt', 'CK2.Percent', 6);
+        $this->RegisterVariableInteger('State', 'Status', 'CK2.State', 7);
+        $this->RegisterVariableInteger('ErrorCode', 'Fehlercode', '', 8);
+        $this->RegisterVariableString('FileName', 'Datei', '', 9);
     }
 
     private function CreateProfiles(): void
     {
-        $this->RegisterProfile(VARIABLETYPE_BOOLEAN, 'CK2.Online', 'Network', '', '', 0, 0, 0, 0, [
+        $this->RegisterProfile(VARIABLETYPE_BOOLEAN, 'CK2.Online', 'Network', '', [
             [false, 'Offline', '', 0xFF0000],
             [true, 'Online', '', 0x00AA00],
         ]);
-
-        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'CK2.State', 'Information', '', '', 0, 5, 0, 0, [
+        $this->RegisterProfile(VARIABLETYPE_BOOLEAN, 'CK2.Printing', 'Factory', '', [
+            [false, 'Nein', '', -1],
+            [true, 'Ja', '', 0x0080FF],
+        ]);
+        $this->RegisterProfile(VARIABLETYPE_BOOLEAN, 'CK2.Error', 'Warning', '', [
+            [false, 'OK', '', 0x00AA00],
+            [true, 'Fehler', '', 0xFF0000],
+        ]);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'CK2.State', 'Information', '', [
             [self::STATE_IDLE, 'Bereit', '', -1],
             [self::STATE_PRINTING, 'Druckt', '', 0x0080FF],
             [self::STATE_FINISHED, 'Fertig', '', 0x00AA00],
@@ -492,22 +310,11 @@ class CrealityK2Plus extends IPSModule
             [self::STATE_ABORTED, 'Abgebrochen', '', 0xFF8000],
             [self::STATE_PAUSED, 'Pausiert', '', 0xFFCC00],
         ]);
-
-        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'CK2.Control', 'Execute', '', '', 0, 2, 0, 0, [
-            [self::CONTROL_PAUSE, 'Pause', '', 0xFFCC00],
-            [self::CONTROL_RESUME, 'Fortsetzen', '', 0x00AA00],
-            [self::CONTROL_STOP, 'Abbrechen', '', 0xFF0000],
-        ]);
-
-        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'CK2.Percent', 'Intensity', '', ' %', 0, 100, 1, 0);
-        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'CK2.Speed', 'Speedo', '', ' %', 10, 300, 10, 0);
-        $this->RegisterProfile(VARIABLETYPE_FLOAT, 'CK2.Temperature', 'Temperature', '', ' °C', 0, 350, 1, 1);
-        $this->RegisterProfile(VARIABLETYPE_FLOAT, 'CK2.Temperature.Nozzle', 'Temperature', '', ' °C', 0, 350, 5, 0);
-        $this->RegisterProfile(VARIABLETYPE_FLOAT, 'CK2.Temperature.Bed', 'Temperature', '', ' °C', 0, 120, 5, 0);
-        $this->RegisterProfile(VARIABLETYPE_FLOAT, 'CK2.Temperature.Chamber', 'Temperature', '', ' °C', 0, 60, 5, 0);
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'CK2.Percent', 'Intensity', ' %');
+        $this->RegisterProfile(VARIABLETYPE_INTEGER, 'CK2.Minutes', 'Clock', ' min');
     }
 
-    private function RegisterProfile(int $type, string $name, string $icon, string $prefix, string $suffix, float $min, float $max, float $step, int $digits, array $associations = []): void
+    private function RegisterProfile(int $type, string $name, string $icon, string $suffix, array $associations = []): void
     {
         if (!IPS_VariableProfileExists($name)) {
             IPS_CreateVariableProfile($name, $type);
@@ -515,13 +322,7 @@ class CrealityK2Plus extends IPSModule
             throw new Exception('Variablenprofil ' . $name . ' hat einen falschen Typ');
         }
         IPS_SetVariableProfileIcon($name, $icon);
-        IPS_SetVariableProfileText($name, $prefix, $suffix);
-        if ($type !== VARIABLETYPE_BOOLEAN) {
-            IPS_SetVariableProfileValues($name, $min, $max, $step);
-        }
-        if ($type === VARIABLETYPE_FLOAT) {
-            IPS_SetVariableProfileDigits($name, $digits);
-        }
+        IPS_SetVariableProfileText($name, '', $suffix);
         foreach ($associations as $a) {
             IPS_SetVariableProfileAssociation($name, $a[0], $a[1], $a[2], $a[3]);
         }

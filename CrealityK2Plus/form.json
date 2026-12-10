@@ -2,7 +2,7 @@
     "elements": [
         {
             "type": "Label",
-            "caption": "Verbindung zum Creality K2 Plus über die lokale WebSocket-Schnittstelle"
+            "caption": "Liest den Status des Creality K2 Plus über die lokale WebSocket-Schnittstelle aus (nur lesend)"
         },
         {
             "type": "ValidationTextBox",
@@ -26,29 +26,7 @@
         }
     ],
     "actions": [
-        {
-            "type": "RowLayout",
-            "items": [
-                { "type": "Button", "caption": "Status abfragen", "onClick": "CK2_RequestStatus($id);" },
-                { "type": "Button", "caption": "Licht an", "onClick": "CK2_SetLight($id, true);" },
-                { "type": "Button", "caption": "Licht aus", "onClick": "CK2_SetLight($id, false);" }
-            ]
-        },
-        {
-            "type": "RowLayout",
-            "items": [
-                { "type": "Button", "caption": "Pause", "onClick": "CK2_Pause($id);" },
-                { "type": "Button", "caption": "Fortsetzen", "onClick": "CK2_Resume($id);" },
-                { "type": "Button", "caption": "Druck abbrechen", "onClick": "CK2_Stop($id);", "confirm": "Laufenden Druck wirklich abbrechen?" }
-            ]
-        },
-        {
-            "type": "RowLayout",
-            "items": [
-                { "type": "ValidationTextBox", "name": "GCode", "caption": "G-Code" },
-                { "type": "Button", "caption": "Senden", "onClick": "CK2_SendGCode($id, $GCode);" }
-            ]
-        }
+        { "type": "Button", "caption": "Status jetzt abfragen", "onClick": "CK2_RequestStatus($id);" }
     ],
     "status": [
         { "code": 102, "icon": "active", "caption": "Aktiv" },
