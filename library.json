@@ -1,0 +1,12 @@
+{
+    "id": "{5E4D2F71-8C3A-4B9E-A1D6-3F27C8E94B10}",
+    "name": "Creality",
+    "author": "mordenham-svg",
+    "url": "https://github.com/mordenham-svg/Symcon_creality",
+    "compatibility": {
+        "version": "6.0"
+    },
+    "version": "1.0",
+    "build": 1,
+    "date": 1765324800
+}

@@ -1,0 +1,18 @@
+{
+    "id": "{9A1C6E43-2B7D-4F58-8E30-D5B4A7C21F96}",
+    "name": "CrealityK2Plus",
+    "type": 3,
+    "vendor": "Creality",
+    "aliases": [
+        "Creality K2 Plus",
+        "Creality 3D-Drucker"
+    ],
+    "parentRequirements": [
+        "{79827379-F36E-4ADA-8A95-5F8D1DC92FA9}"
+    ],
+    "childRequirements": [],
+    "implemented": [
+        "{018EF6B5-AB94-40C6-AA53-46943E824ACF}"
+    ],
+    "prefix": "CK2"
+}
